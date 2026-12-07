@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { passwordHash, totpCode, verifyTotp } from "./combined/security.js";
+import { digest, passwordHash, totpCode, verifyTotp } from "./combined/security.js";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { startSmtpCapture } from "./smtp-capture.test-support.js";
@@ -47,6 +47,33 @@ async function install(enableTotp = false, database: unknown = { type: "sqlite" 
   return { ...security.payload, user: result.payload.user };
 }
 describe("combined SQLite installation", () => {
+  it("allows an existing session to recover its CSRF token and sign out without weakening CSRF checks", async () => {
+    await start(); await install();
+    const raw = cookie.slice("netsentinel_session=".length);
+    const oldToken = "pre-upgrade-csrf";
+    await application!.state.store!.transaction(async (tx) => {
+      const session = (await tx.get("Session", digest(raw)))!;
+      await tx.put("Session", { ...session, csrfHash: digest(oldToken) });
+    });
+    csrf = oldToken;
+    const apiToken = await call("/tokens", { name: "Test token", scopes: ["monitor:read"] });
+    expect(apiToken.response.ok).toBe(true);
+    const tokenMe = await call("/auth/me", undefined, "GET", { authorization: `Bearer ${apiToken.payload.token}` });
+    expect(tokenMe.response.ok).toBe(true);
+    expect(tokenMe.payload).not.toHaveProperty("csrfToken");
+    const blocked = await call("/auth/logout", {}, "POST", { "x-csrf-token": "" });
+    expect(blocked.response.status).toBe(403);
+    expect(blocked.payload.detail).toBe("AUTH_CSRF");
+    const session = await call("/auth/me");
+    expect(session.response.headers.get("cache-control")).toContain("no-store");
+    expect(session.payload.csrfToken).toEqual(expect.any(String));
+    expect(session.payload.csrfToken).not.toBe(raw);
+    expect((await call("/auth/me")).payload.csrfToken).toBe(session.payload.csrfToken);
+    expect((await call("/auth/me", undefined, "GET", { origin: "https://untrusted.invalid" })).response.status).toBe(403);
+    expect((await call("/auth/logout", {}, "POST", { "x-csrf-token": session.payload.csrfToken })).response.ok).toBe(true);
+    expect((await call("/auth/me")).response.status).toBe(401);
+  });
+
   it("persists monitoring tasks and executes probes without a Redis queue", async () => {
     const target = createServer((_request, response) => { response.writeHead(200); response.end("healthy"); });
     await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));

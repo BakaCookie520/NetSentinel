@@ -1,13 +1,13 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { digest, passwordHash, passwordMatches, issueSession, identity, verifySecondFactor, totpSecret, newRecovery, newBackupCodes, encryptTotp, verifyTotp, type Identity } from "./security.js";
+import { digest, sessionCsrf, passwordHash, passwordMatches, issueSession, identity, verifySecondFactor, totpSecret, newRecovery, newBackupCodes, encryptTotp, verifyTotp, type Identity } from "./security.js";
 import { cookie, type ApplicationState } from "./setup.js";
 import { accountMail } from "./account-mail.js";
 import QRCode from "qrcode";
 import { findAccount, hasIdentifier, loginFields } from "./account-name.js";
 
-export type UserRequest = Request & { principal: Identity; sessionHash?: string };
+export type UserRequest = Request & { principal: Identity; sessionHash?: string; csrfToken?: string };
 export const requirePermission = (permission: string) => (request: Request, _response: Response, next: NextFunction) => {
   if (!(request as UserRequest).principal?.permissions.includes(permission)) { next(new Error("AUTH_FORBIDDEN")); return; }
   next();
@@ -93,7 +93,7 @@ export function mountAuth(app: Express, state: ApplicationState) {
       if (state.runtime?.restoring && !request.path.startsWith("/admin/backups")) throw new Error("RESTORE_IN_PROGRESS");
       const database = store(); const bearer = request.headers.authorization;
       let userId: string | undefined; let authentication: Identity["authentication"] = "session"; let scopes: string[] | undefined;
-      let csrf: string | undefined;
+      let browserSession: { raw: string; csrfHash: string } | undefined;
       if (bearer?.startsWith("Bearer nst_")) {
         const token = (await database.list("ApiToken", { filters: [{ field: "tokenHash", op: "eq", value: digest(bearer.slice(11)) }], limit: 1 }))[0];
         if (!token || token.revokedAt || (token.expiresAt && new Date(token.expiresAt).getTime() <= Date.now())) throw new Error("AUTH_INVALID");
@@ -101,19 +101,30 @@ export function mountAuth(app: Express, state: ApplicationState) {
       } else {
         const raw = request.cookies?.netsentinel_session as string | undefined;
         const session = raw ? await database.get("Session", digest(raw)) : null;
-        if (!session || new Date(session.expiresAt).getTime() <= Date.now()) throw new Error("AUTH_INVALID");
-        userId = session.userId; csrf = session.csrfHash; (request as UserRequest).sessionHash = session.idHash;
+        if (!raw || !session || new Date(session.expiresAt).getTime() <= Date.now()) throw new Error("AUTH_INVALID");
+        userId = session.userId;
+        browserSession = { raw, csrfHash: session.csrfHash };
+        (request as UserRequest).sessionHash = session.idHash;
       }
       const user = await database.get("User", userId);
       if (!user || user.disabledAt) throw new Error("AUTH_INVALID");
-      if (authentication === "session" && !["GET", "HEAD", "OPTIONS"].includes(request.method) && digest(String(request.headers["x-csrf-token"] ?? "")) !== csrf) throw new Error("AUTH_CSRF");
+      if (browserSession && !["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+        const supplied = digest(String(request.headers["x-csrf-token"] ?? ""));
+        // Accept previously issued tokens for existing sessions after upgrade.
+        if (supplied !== browserSession.csrfHash && supplied !== digest(sessionCsrf(browserSession.raw))) throw new Error("AUTH_CSRF");
+      }
       if (user.forcePasswordChange && !["/auth/me", "/auth/me/password", "/auth/logout"].includes(request.path)) throw new Error("PASSWORD_CHANGE_REQUIRED");
-      (request as UserRequest).principal = await identity(database, user, authentication, scopes);
+      const authenticated = request as UserRequest;
+      authenticated.principal = await identity(database, user, authentication, scopes);
+      if (browserSession && request.method === "GET" && request.path === "/auth/me") authenticated.csrfToken = sessionCsrf(browserSession.raw);
       next();
     } catch (error) { next(error); }
   });
   mail.privateRoutes();
-  app.get("/api/v1/auth/me", (request, response) => response.json({ user: (request as UserRequest).principal }));
+  app.get("/api/v1/auth/me", (request, response) => {
+    const { principal, csrfToken } = request as UserRequest;
+    response.json({ user: principal, ...(csrfToken ? { csrfToken } : {}) });
+  });
   app.post("/api/v1/auth/logout", async (request, response) => {
     const id = (request as UserRequest).sessionHash;
     if (id) await store().transaction((tx) => tx.remove("Session", id));

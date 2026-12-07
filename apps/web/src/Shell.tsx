@@ -131,6 +131,8 @@ export function Shell({
   const [draftDisplayName, setDraftDisplayName] = useState(user.displayName);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -219,9 +221,17 @@ export function Shell({
     }
   };
   const logout = async () => {
+    if (logoutBusy) return;
     setAccountAnchor(null);
-    await api.logout();
-    window.location.assign("/");
+    setLogoutBusy(true);
+    setLogoutError("");
+    try {
+      await api.logout();
+      window.location.replace("/");
+    } catch (error) {
+      setLogoutError(`${t("shell.logoutError")} ${errorText(error, t("shell.logoutRetry"))}`);
+      setLogoutBusy(false);
+    }
   };
 
   const drawer = (
@@ -439,7 +449,7 @@ export function Shell({
           <PaletteOutlined fontSize="small" sx={{ mr: 1.25 }} />
           {t("shell.appearance")}
         </MenuItem>
-        <MenuItem onClick={() => void logout()}>
+        <MenuItem disabled={logoutBusy} onClick={() => void logout()}>
           <LogoutOutlined fontSize="small" sx={{ mr: 1.25 }} />
           {t("shell.logout")}
         </MenuItem>
@@ -516,6 +526,7 @@ export function Shell({
       >
         <Box sx={{ p: { xs: 2, sm: 2.5, lg: 3 }, maxWidth: 1500, mx: "auto" }}>
           {user.securitySetupRequired && location.pathname !== "/settings/security" && <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={() => navigate("/settings/security")}>{t("onboarding.accountSecurity")}</Button>}>{t("onboarding.optionalSecurity")}</Alert>}
+          {logoutError && <Alert severity="error" onClose={() => setLogoutError("")} sx={{ mb: 2 }}>{logoutError}</Alert>}
           <Outlet />
         </Box>
       </Box>

@@ -166,6 +166,8 @@ i18n.addResourceBundle("zh-CN", "translation", {
     appearanceOptions: { light: "浅色模式", dark: "深色模式", system: "跟随系统" },
     account: "账户菜单",
     logout: "退出登录",
+    logoutError: "退出登录失败。",
+    logoutRetry: "请检查连接后重试。",
   },
   profile: {
     open: "个人资料",
@@ -189,6 +191,8 @@ i18n.addResourceBundle("en-US", "translation", {
     appearanceOptions: { light: "Light mode", dark: "Dark mode", system: "Use system setting" },
     account: "Account menu",
     logout: "Sign out",
+    logoutError: "Could not sign out.",
+    logoutRetry: "Check your connection and try again.",
   },
   profile: {
     open: "Profile",

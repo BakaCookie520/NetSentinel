@@ -5,6 +5,9 @@ import type { Store, UnitOfWork } from "../storage/store.js";
 import type { EntityRow } from "../storage/model.js";
 
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+// Recoverable for the authenticated session without revealing its cookie or
+// rotating a shared token when another browser tab loads.
+export const sessionCsrf = (raw: string) => createHmac("sha256", raw).update("NetSentinel/session-csrf/v1").digest("base64url");
 export const passwordHash = (value: string) => hash(value, { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
 export const passwordMatches = (encoded: string, value: string) => verify(encoded, value);
 export const recoveryKey = () => randomBytes(32).toString("base64url");
@@ -53,7 +56,7 @@ export async function identity(store: Store | UnitOfWork, user: EntityRow<"User"
     authentication, forcePasswordChange: user.forcePasswordChange, securitySetupRequired: !(await store.get("AccountSecurity", user.id))?.recoveryHash };
 }
 export async function issueSession(store: Store, userId: string, expectedPasswordHash?: string) {
-  const raw = randomBytes(32).toString("base64url"); const csrf = randomBytes(24).toString("base64url");
+  const raw = randomBytes(32).toString("base64url"); const csrf = sessionCsrf(raw);
   const user = await store.transaction(async (tx) => {
     const user = await tx.get("User", userId);
     if (!user || user.disabledAt || (expectedPasswordHash && user.passwordHash !== expectedPasswordHash)) throw new Error("AUTH_INVALID");

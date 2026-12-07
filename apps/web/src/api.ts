@@ -240,8 +240,13 @@ export class ApiError extends Error {
 
 const demo = import.meta.env.VITE_DEMO_MODE !== "false";
 let csrfToken = sessionStorage.getItem("netsentinel.csrf") ?? "";
+function saveCsrfToken(token: string) {
+  csrfToken = token;
+  if (token) sessionStorage.setItem("netsentinel.csrf", token);
+  else sessionStorage.removeItem("netsentinel.csrf");
+}
 window.addEventListener("netsentinel:session", (event) => {
-  csrfToken = (event as CustomEvent<string>).detail;
+  saveCsrfToken((event as CustomEvent<string>).detail);
 });
 const demoMonitors: Monitor[] = [];
 const demoWorkflows: Workflow[] = [];
@@ -307,6 +312,12 @@ export async function requestMultipart<T>(path: string, body: FormData): Promise
   return response.json() as Promise<T>;
 }
 
+async function readBrowserSession() {
+  const result = await request<{ user: CurrentUser; csrfToken?: string }>("/auth/me");
+  if (result.csrfToken) saveCsrfToken(result.csrfToken);
+  return result;
+}
+
 export const api = {
   isDemo: demo,
   async health() {
@@ -335,8 +346,7 @@ export const api = {
       };
       csrfToken: string;
     }>("/auth/login", json("POST", { email, password }));
-    csrfToken = result.csrfToken;
-    sessionStorage.setItem("netsentinel.csrf", csrfToken);
+    saveCsrfToken(result.csrfToken);
     return result;
   },
   async me() {
@@ -353,7 +363,8 @@ export const api = {
         },
       };
     }
-    return request<{ user: CurrentUser }>("/auth/me");
+    const { user } = await readBrowserSession();
+    return { user };
   },
   async updateProfile(displayName: string) {
     if (demo) {
@@ -382,9 +393,24 @@ export const api = {
     return request<{ user: CurrentUser }>("/auth/me/avatar", { method: "DELETE" });
   },
   async logout() {
-    if (!demo) await request<{ ok: true }>("/auth/logout", { method: "POST" });
+    if (!demo) {
+      try {
+        try {
+          await request("/auth/logout", { method: "POST" });
+        } catch (error) {
+          // Retry only when auth middleware confirms the action never ran.
+          if (!(error instanceof ApiError && error.status === 403 && error.message === "AUTH_CSRF")) throw error;
+          const session = await readBrowserSession();
+          if (!session.csrfToken) throw error;
+          await request("/auth/logout", { method: "POST", headers: { "x-csrf-token": session.csrfToken } });
+        }
+      } catch (error) {
+        // An already expired or revoked session is already signed out.
+        if (!(error instanceof ApiError && error.status === 401 && error.message === "AUTH_INVALID")) throw error;
+      }
+    }
     sessionStorage.removeItem("netsentinel.user");
-    sessionStorage.removeItem("netsentinel.csrf");
+    saveCsrfToken("");
   },
   async dashboard() {
     if (demo)
