@@ -31,7 +31,7 @@ function MailSettingsForm({ settings }: { settings: MailSettings }) {
     await client.invalidateQueries({ queryKey: ["account-email"] }); setNotice(t("mail.saved"));
   }); };
   const configured = Boolean(draft.host.trim() && draft.from.trim() && draft.port > 0 && draft.port <= 65535);
-  return <Paper component="form" onSubmit={submit} variant="outlined" sx={{ p: { xs: 2.5, sm: 3 }, maxWidth: 720 }}>
+  return <Paper component="form" onSubmit={submit} variant="outlined" sx={{ p: { xs: 2.5, sm: 3 } }}>
     <Stack gap={2}>
       {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
       <FormControlLabel label={t("mail.enabled")} control={<Switch checked={draft.enabled} onChange={(event) => set("enabled", event.target.checked)} />} />
@@ -65,7 +65,7 @@ export function AccountEmailPanel() {
     catch (error) { setError(errorText(error)); } finally { setBusy(false); }
   };
   if (api.isDemo) return null;
-  return <Paper component="section" variant="outlined" sx={{ p: { xs: 2.5, md: 3 }, maxWidth: 680, mt: 2.5 }}><Stack gap={2}>
+  return <Paper component="section" variant="outlined" sx={{ p: { xs: 2.5, md: 3 }, mt: 2.5 }}><Stack gap={2}>
     <Typography variant="h2">{t("mail.account")}</Typography><Typography color="text.secondary">{t("mail.emailHint")}</Typography>
     {(error || account.error) && <Alert severity="error">{error || errorText(account.error)}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
     {account.data && <>
